@@ -18,6 +18,53 @@ MAX_IPA = 2 * 1024**3
 MAX_UNPACKED = 8 * 1024**3
 
 
+def _local_header_name(archive, entry):
+    """The name the entry's local file header stores, or None when it cannot be read.
+
+    A few Legacy Store IPAs carry one entry whose local header names it differently
+    from the central directory (an OpenFeint .norm file aliasing an asset name).
+    Android's installer and the guest's installd read the central directory and
+    accept such archives, so the desktop installer tolerates them too instead of
+    refusing the whole IPA; the central-directory name stays the one installed.
+    """
+    try:
+        archive.fp.seek(entry.header_offset)
+        fixed = archive.fp.read(30)
+        if len(fixed) != 30 or fixed[:4] != b"PK\x03\x04":
+            return None
+        # Local file header: name length at 26, general-purpose flags at 6.
+        name_len, flags = struct.unpack_from("<H", fixed, 26)[0], struct.unpack_from("<H", fixed, 6)[0]
+        raw = archive.fp.read(name_len)
+        if len(raw) != name_len:
+            return None
+        # Decoded as zipfile decodes it (ZipFile.open): the local header's own
+        # UTF-8 flag, else the archive's metadata encoding, else cp437.
+        return raw.decode("utf-8" if flags & 0x800 else (getattr(archive, "metadata_encoding", None) or "cp437"))
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _open_entry(archive, entry):
+    """archive.open(entry) that tolerates a local header naming the entry differently.
+
+    The entry is opened under its local-header name (what ZipFile.open compares
+    against); sizes, CRC and compression stay the central directory's, and the
+    caller keeps writing and installing under the central-directory name.
+    """
+    local = _local_header_name(archive, entry)
+    if local is not None and local != entry.orig_filename:
+        renamed = copy.copy(entry)
+        renamed.filename = local
+        renamed.orig_filename = local
+        return archive.open(renamed)
+    return archive.open(entry)
+
+
+def _read_entry(archive, entry):
+    with _open_entry(archive, entry) as stream:
+        return stream.read()
+
+
 def binary_slices(data):
     """Return supported ARM32 subtypes after bounded Mach-O validation."""
     return [subtype for subtype, minimum in _arm_slices(data)]
@@ -93,7 +140,7 @@ def _arm_slice(data, total_length=None):
 
 def _arm_slices_from_entry(archive, entry):
     """Read only Mach-O headers/load commands for thin binaries instead of inflating up to 256 MiB."""
-    with archive.open(entry) as stream:
+    with _open_entry(archive, entry) as stream:
         head = stream.read(28)
         if len(head) < 28:
             raise InstallError("The app executable is truncated.")
@@ -103,7 +150,7 @@ def _arm_slices_from_entry(archive, entry):
                 raise InstallError("This IPA does not contain a supported ARM executable.")
             body = stream.read(size)
             return [_arm_slice(head + body, total_length=entry.file_size)]
-    return _arm_slices(archive.read(entry))
+    return _arm_slices(_read_entry(archive, entry))
 
 
 def inspect(path, target=None):
@@ -126,7 +173,7 @@ def inspect(path, target=None):
                 if stat.S_ISLNK(entry.external_attr >> 16):
                     if entry.file_size > 4096:
                         raise InstallError("The IPA contains an invalid symbolic link.")
-                    link = archive.read(entry).decode("utf-8")
+                    link = _read_entry(archive, entry).decode("utf-8")
                     resolved = list(PurePosixPath(name).parent.parts)
                     if (not link or link.startswith("/") or "\\" in link or "\0" in link or
                             len(parts) < 3 or parts[0] != "Payload" or not parts[1].endswith(".app")):
@@ -142,7 +189,7 @@ def inspect(path, target=None):
                           e.filename.startswith("Payload/") and e.filename.endswith(".app/Info.plist")]
             if len(candidates) != 1 or candidates[0].file_size > 1024**2:
                 raise InstallError("Select an IPA containing one Payload app and Info.plist.")
-            info = plistlib.loads(archive.read(candidates[0]))
+            info = plistlib.loads(_read_entry(archive, candidates[0]))
             bundle = info.get("CFBundleIdentifier")
             executable = info.get("CFBundleExecutable")
             if (not isinstance(bundle, str) or not bundle or not isinstance(executable, str) or
@@ -209,7 +256,7 @@ def prepare(source, destination, target, cancelled=lambda: False):
                         if entry.filename == metadata["executable"]:
                             fixed.create_system = 3
                             fixed.external_attr = ((stat.S_IFREG | 0o755) << 16) | (entry.external_attr & 0xffff)
-                        with archive.open(entry) as reader, output.open(fixed, "w") as writer:
+                        with _open_entry(archive, entry) as reader, output.open(fixed, "w") as writer:
                             while True:
                                 if cancelled():
                                     raise InstallError("Install preparation cancelled.")
