@@ -49,7 +49,7 @@ object DeviceProfile {
         val (big, total) = bigCoreCount()
         return Profile(
             totalRamBytes = memory.totalMem,
-            lowRamDevice = manager.isLowRamDevice || memory.totalMem <= 0,
+            lowRamDevice = (manager?.isLowRamDevice ?: false) || memory.totalMem <= 0,
             bigCores = big,
             totalCores = total,
         )
