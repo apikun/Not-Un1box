@@ -14,6 +14,10 @@ class EngineService : Service() {
     @Volatile private var error = ""
     @Volatile private var userPaused = false
     @Volatile private var focusPaused = false
+    // Off-screen installs keep the guest running (MainActivity.onStop's queue branch); this is the switch it
+    // holds while nobody is looking, so the guest's sound does not play to the room. The pull loop keeps
+    // draining the engine's PCM either way and discards it while audioOn is off.
+    @Volatile private var audioMuted = false
     /** The running device's name, for the notification; set by start. */
     @Volatile private var deviceName = ""
     /** The record this worker's session runs (one per worker), for carrier changes made while it runs. */
@@ -108,6 +112,13 @@ class EngineService : Service() {
         override fun setPresentVisible(visible: Boolean) = Native.setPresentVisible(visible)
         override fun setMicrophone(enabled: Boolean) { microphoneWanted = enabled }
         override fun setVibration(enabled: Boolean) { vibration = enabled }
+        override fun setAudioMuted(muted: Boolean) {
+            if (audioMuted == muted) return
+            audioMuted = muted
+            // The same sequence pause(true) gives its audio: publish the sink fence and flush what the
+            // retained track holds, then close the output so the pull loop takes its discard-and-wait path.
+            if (muted) { pauseAudio(); stopAudioOutput() } else startAudioOutput()
+        }
         override fun holdStorageSync(hold: Boolean) {
             synchronized(this) { if (hold != storageSyncHeld) { storageSyncHeld = hold; Native.holdStorageSync(hold) } }
         }
@@ -266,6 +277,8 @@ class EngineService : Service() {
             android.system.Os.setenv("IT_CAMERA", if (cameraWanted) "1" else "0", true)
             error = if (coldRecovery) Native.recoverStart(libraryRoot, recordId, headphones) else Native.start(libraryRoot, recordId, headphones)
             if (error.isEmpty()) {
+                // A fresh session starts with its sound on, whatever a previous one's off-screen installs left behind.
+                audioMuted = false
                 File(filesDir, "worker-stop-error.txt").delete()
                 startCamera()
                 if (!userPaused && !stopping.get()) startAudioOutput()
@@ -696,6 +709,7 @@ class EngineService : Service() {
             putLong("packetGeneration", audioGuard.currentGeneration()); putBoolean("packetAdmissionOpen", audioGuard.admissionOpen())
         } })
         putBoolean("userPaused", userPaused); putBoolean("focusPaused", focusPaused); putBoolean("audioOutputOn", audioOn)
+        putBoolean("audioMuted", audioMuted)
         putBoolean("microphoneOn", microphoneOn); putString("microphoneError", microphoneError)
         putString("microphoneStatus", microphoneSummary())
         putString("cameraStatus", cameraSummary())
@@ -730,7 +744,7 @@ class EngineService : Service() {
      * music or a video playing in the background carries on, and another app's audio never pauses the guest.
      */
     private fun startAudioOutput() { lifecycleAdmission.run {
-        if (userPaused || stopping.get()) return@run
+        if (userPaused || audioMuted || stopping.get()) return@run
         if (audioOn) { playAudio(); return@run }
         synchronized(audioGuard) {
             // Resume the retained track before the audio thread sees it on.

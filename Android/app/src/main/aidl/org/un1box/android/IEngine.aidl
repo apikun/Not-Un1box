@@ -62,6 +62,9 @@ interface IEngine {
     void setMicrophone(boolean enabled);
     /** Settings > Vibration: the phone vibrates while the guest runs its vibration motor. */
     void setVibration(boolean enabled);
+    /** Silence the guest's sound while installs run with Un1box off screen (the guest keeps running for the queue);
+     *  false when Un1box is back on screen. */
+    void setAudioMuted(boolean muted);
     /** End the worker now, without waiting for iOS to shut down (the Stop deadline's disposal, early). */
     void forceStop();
     Bundle hitchSnapshot();
