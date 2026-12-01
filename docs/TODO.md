@@ -378,8 +378,9 @@ iPad, the iPod touch 1G and the original iPhone (never booted off the Mac), iOS 
   be reliable, the filter should become a runtime check again. Not measured on a device yet.
 - [ ] Stop was seen disabled once after Store use; not reproduced.
 - [ ] The Store's install queue keeps the guest running with Un1box off screen (then pauses it when the
-  queue is empty); not yet tried on a phone. Guest audio is not muted meanwhile, and Android 14+ ends a
-  `dataSync` foreground service after six hours a day.
+  queue is empty); not yet tried on a phone. Its audio is muted meanwhile (`setAudioMuted`, app `758882c`:
+  the switch MainActivity holds while nobody is looking, released on return, and a fresh session starts
+  unmuted), and Android 14+ ends a `dataSync` foreground service after six hours a day.
 - [x] Store overlay lacks `testTagsAsResourceId`, so UI automation cannot find its controls.
 - [ ] Some catalog apps marked compatible need iOS 4 APIs (Doodle Jump 3.x: GCD; the n72 search row
   is 3.6.1). Consider flagging apps that weak-link iOS 4 symbols, or surfacing the crash answer
