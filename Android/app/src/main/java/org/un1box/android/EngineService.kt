@@ -228,6 +228,16 @@ class EngineService : Service() {
             val flushCodeCacheOnApp = if (reduceAppSwitchPauses) "off" else "on"
             android.system.Os.setenv("LT_FLUSH_ON_APP", flushCodeCacheOnApp, true)
             android.system.Os.setenv("LT_FLUSH_SETTLE", flushCodeCacheOnApp, true)
+            // Low-RAM phones (the Galaxy A05 class): the engine asks the kernel to back the guest's
+            // RAM with transparent huge pages (engine util/oslib-posix.c), a measured win on the 8 GB
+            // test phone but a 2 MiB-per-allocation memory commitment a 4 GB phone pays for in zram
+            // churn and lowmemorykiller pressure. There the opt-out is worth more than the TLB
+            // savings, so the low-end profile turns it off; the engine's own LT_RAM_HUGEPAGE knob
+            // (files/debug-env on a debug build) puts it back without touching this code. Nothing
+            // here fires on the measured phones: 8 GB and 12 GB RAM cannot reach the profile's line.
+            val profile = DeviceProfile.of(this)
+            if (profile.lowEnd) android.system.Os.setenv("LT_RAM_HUGEPAGE", "off", true)
+            AppLog.i("Device profile: ${profile.describe()}")
             // Perf work on debug builds (create these with run-as): files/debug-vcpu-accounting logs the
             // vCPU's run/halt/BQL split every 5 s to files/logs/engine.log (LT_LOG_UNCAPPED=1 keeps it whole); files/debug-env
             // holds KEY=VALUE engine environment lines, e.g. QEMU_PERFMAP_DIR=<files>/perfmap for JIT
