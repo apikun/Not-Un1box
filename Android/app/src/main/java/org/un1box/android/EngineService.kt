@@ -246,7 +246,7 @@ class EngineService : Service() {
             // savings, so the low-end profile turns it off; the engine's own LT_RAM_HUGEPAGE knob
             // (files/debug-env on a debug build) puts it back without touching this code. Nothing
             // here fires on the measured phones: 8 GB and 12 GB RAM cannot reach the profile's line.
-            val profile = DeviceProfile.of(this)
+            val profile = DeviceProfile.of(this@EngineService)
             if (profile.lowEnd) android.system.Os.setenv("LT_RAM_HUGEPAGE", "off", true)
             AppLog.i("Device profile: ${profile.describe()}")
             // Perf work on debug builds (create these with run-as): files/debug-vcpu-accounting logs the
