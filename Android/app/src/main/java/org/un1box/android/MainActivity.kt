@@ -185,6 +185,9 @@ class MainActivity : ComponentActivity(), SensorEventListener, GuestHost {
     private var hitchResume = false
     // The guest was running when Un1box left the screen; resume it on return (settings.autoResume).
     private var pausedByBackground = false
+    // Set when leaving the screen left the guest running for the install queue, with its audio muted
+    // (IEngine.setAudioMuted); the sound comes back here on return, installs finished or not.
+    private var audioMutedForInstalls = false
     private var askedNotifications = false
     private val idleHook: () -> Unit = ::installsFinished
     private var firmware: IFirmware? = null
@@ -1628,6 +1631,11 @@ class MainActivity : ComponentActivity(), SensorEventListener, GuestHost {
         super.onPostResume()
         displayOwnerTicket = DisplayOwners.active.focusChanged(this, hasWindowFocus())
         displayView?.attachActiveSurface()
+        // Back on screen: the guest plays again, installs finished or not (a paused guest stays silent until it resumes).
+        if (audioMutedForInstalls) {
+            audioMutedForInstalls = false
+            engine?.let { worker -> handler.post { try { worker.setAudioMuted(false) } catch (_: RemoteException) { } } }
+        }
         // Coming back to a guest Un1box paused on the way out: carry on, once the display is reattached.
         if (pausedByBackground && settings.autoResume) handler.postDelayed({
             if (pausedByBackground && active && displayResumed && status == "paused") setPaused(false)
@@ -1653,7 +1661,16 @@ class MainActivity : ComponentActivity(), SensorEventListener, GuestHost {
         installer.visible = false
         if (wasOwner && ((sessionOwned && status !in listOf("stopping", "stopped", "failed")) || status in listOf("running", "starting"))) {
             // Installing apps needs the guest running: it lets go of the display, and keeps going until the queue is empty.
-            if (installer.queue.active) displayView?.retireDisplay()
+            if (installer.queue.active) {
+                displayView?.retireDisplay()
+                // Nobody is looking, so the guest plays to no one either: silence it while the queue works.
+                // The main handler keeps mute and unmute in submission order, so a quick off-and-on can never
+                // leave the sound off with the app on screen.
+                engine?.let { worker ->
+                    audioMutedForInstalls = true
+                    handler.post { try { worker.setAudioMuted(true) } catch (_: RemoteException) { } }
+                }
+            }
             else {
                 pausedByBackground = status == "running" && overlay != Screen.HITCH
                 displayView?.backgroundOwnedDisplay()
