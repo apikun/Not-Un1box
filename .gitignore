@@ -25,6 +25,7 @@ docs/*
 !docs/COMPATIBILITY.md
 !docs/LOGS.md
 !docs/TRANSLATION.md
+!docs/LOW-END.md
 scripts/build.env
 *.profraw
 

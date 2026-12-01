@@ -99,6 +99,7 @@ internal object LogExport {
             ", ${Runtime.getRuntime().availableProcessors()} cores, ${Build.SUPPORTED_ABIS.joinToString()}, page size ${android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)}")
         val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         appendLine("Memory: ${size(memory.totalMem)} total, ${size(memory.availMem)} available${if (memory.lowMemory) " (low)" else ""}")
+        appendLine("Device profile: ${DeviceProfile.of(context).describe()}")
         appendLine("Storage: ${size(context.filesDir.usableSpace)} free of ${size(context.filesDir.totalSpace)}")
         gpuWithin(5_000).forEach { appendLine(it) }
         appendLine()

@@ -41,6 +41,12 @@ iPad, the iPod touch 1G and the original iPhone (never booted off the Mac), iOS 
 
 ## Performance (current focus)
 
+- [x] Low-end device profile (app `76867da`): phones under 5 GiB of usable RAM, or Android-flagged
+  low-RAM, stop asking for transparent hugepages behind the guest's RAM (`LT_RAM_HUGEPAGE=off`,
+  engine `util/oslib-posix.c`) -- the TLB win is worth less than the zram churn on a 4 GB phone --
+  and export the profile line (`Device profile: RAM 3.6 GB, 2 fast of 8 cores, low-end profile on`)
+  with the logs. The triggers cannot fire on the measured phones, so nothing measured changes;
+  guidance for A05-class phones is in [LOW-END.md](LOW-END.md).
 - [ ] Storage space: give back the space iOS frees. A device's NAND page files only grow: pages iOS
   erases or no longer maps keep their bytes in the app's storage. Options: punch holes
   (`fallocate(FALLOC_FL_PUNCH_HOLE)`) for pages an erase clears, the way QEMU discards; or compact a
