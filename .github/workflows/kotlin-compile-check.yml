@@ -1,0 +1,80 @@
+name: Kotlin compile check
+
+# A cheap, ungated compile of the app's Kotlin/Java sources on every pull request.
+#
+# The perf-APK workflow compiles the app too, but its pull-request runs wait on an
+# environment approval (a ten-minute engine build must not start on its own while a
+# change is still a draft), so a PR whose checks sit at action_required merges with
+# nothing compiled: the low-end device profile landed with a bare `this` that named
+# the IEngine.Stub binder instead of the service, and the next release build failed
+# to compile (perf-APK run 1; PR #3 qualified it). This job builds no engine and
+# packages no APK — a few minutes of Gradle on a hosted runner — so it needs no gate.
+#
+# What it runs is the same preflight the perf-APK build does (resolve the runtime
+# classpath under the pinned dependency verification, then compile AIDL, Kotlin and
+# Java; a failure here means assembleRelease fails at the same task), plus the
+# build-less test suites (tests/{branding,idle,i18n}/run.py) so a PR shows their
+# signal before an approval too. It says nothing about the engine or the packaging:
+# those stay with the gated perf-APK build.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per pull request (or per branch of a manual run), and a superseded run of
+  # the same PR is cancelled: the job exists to answer fast, not to queue.
+  group: kotlin-compile-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: Compile the app sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out Un1box
+        uses: actions/checkout@v4
+
+      - name: Restore the Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: kotlin-compile-check-${{ hashFiles('Android/gradle/wrapper/gradle-wrapper.properties', 'Android/gradle/verification-metadata.xml', 'Android/app/build.gradle.kts', 'Android/build.gradle.kts', 'Android/settings.gradle.kts') }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build-less checks (branding, idle, i18n)
+        run: |
+          set -euo pipefail
+          python3 tests/branding/run.py
+          python3 tests/idle/run.py
+          python3 tests/i18n/run.py
+
+      - name: Compile AIDL, Kotlin and Java
+        working-directory: Android
+        run: |
+          # The perf-APK preflight, without the ANGLE bundle properties: they are optional
+          # configuration, and a malformed bundle fails the real build where the bundle is
+          # staged. -Pdebuggable keeps its Gradle default (true), as the shipped variant has.
+          gradlew() {
+            ./gradlew --no-daemon --max-workers=2 \
+              '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m' \
+              --dependency-verification=strict "$@"
+          }
+          # Resolving the runtime classpath checks the pinned dependency verification; the
+          # compile tasks then run prepareEngineNotices via preBuild, which stages no
+          # engine notices here (no engineRoot is set) and proceeds.
+          gradlew :app:dependencies --configuration releaseRuntimeClasspath > /dev/null
+          gradlew :app:compileReleaseAidl :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac
